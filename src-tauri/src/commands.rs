@@ -40,10 +40,23 @@ pub fn reveal_in_folder(path: String) -> Result<(), String> {
             .map_err(|e| format!("Klasör açılamadı: {}", e))?;
         return Ok(());
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
     {
-        let _ = path;
-        Err("Bu komut yalnızca Windows'ta desteklenir.".to_string())
+        std::process::Command::new("open")
+            .args(["-R", &path])
+            .spawn()
+            .map_err(|e| format!("Finder açılamadı: {}", e))?;
+        return Ok(());
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        if let Some(parent) = std::path::Path::new(&path).parent() {
+            std::process::Command::new("xdg-open")
+                .arg(parent)
+                .spawn()
+                .map_err(|e| format!("Klasör açılamadı: {}", e))?;
+        }
+        Ok(())
     }
 }
 

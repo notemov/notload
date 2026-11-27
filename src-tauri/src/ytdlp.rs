@@ -122,18 +122,109 @@ pub fn local_bin_dir() -> Option<PathBuf> {
 }
 
 pub fn resolve_binary(name: &str) -> String {
+    let exe_name = if cfg!(target_os = "windows") {
+        format!("{}.exe", name)
+    } else {
+        name.to_string()
+    };
+
+    if let Ok(curr_exe) = std::env::current_exe() {
+        if let Some(exe_dir) = curr_exe.parent() {
+            let candidates = [
+                exe_dir.join("resources").join("bin").join(&exe_name),
+                exe_dir.join("bin").join(&exe_name),
+                exe_dir.join(&exe_name),
+                exe_dir.join("..").join("Resources").join("resources").join("bin").join(&exe_name),
+                exe_dir.join("..").join("Resources").join("bin").join(&exe_name),
+            ];
+            for path in candidates {
+                if path.exists() {
+                    return path.to_string_lossy().to_string();
+                }
+            }
+        }
+    }
+
     if let Some(bin_dir) = local_bin_dir() {
-        let exe_name = if cfg!(target_os = "windows") {
-            format!("{}.exe", name)
-        } else {
-            name.to_string()
-        };
-        let local_path = bin_dir.join(exe_name);
+        let local_path = bin_dir.join(&exe_name);
         if local_path.exists() {
             return local_path.to_string_lossy().to_string();
         }
     }
+
+    #[cfg(target_os = "macos")]
+    {
+        for p in [
+            format!("/opt/homebrew/bin/{}", exe_name),
+            format!("/usr/local/bin/{}", exe_name),
+        ] {
+            if Path::new(&p).exists() {
+                return p;
+            }
+        }
+    }
+
     name.to_string()
+}
+
+pub async fn ensure_ytdlp_available() -> String {
+    let resolved = resolve_binary("yt-dlp");
+    if Path::new(&resolved).exists() {
+        return resolved;
+    }
+
+    if let Ok(status) = hidden_tokio_command(&resolved)
+        .arg("--version")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .await
+    {
+        if status.success() {
+            return resolved;
+        }
+    }
+
+    if let Some(bin_dir) = local_bin_dir() {
+        let _ = std::fs::create_dir_all(&bin_dir);
+        let exe_name = if cfg!(target_os = "windows") {
+            "yt-dlp.exe"
+        } else {
+            "yt-dlp"
+        };
+        let target = bin_dir.join(exe_name);
+        let url = if cfg!(target_os = "windows") {
+            "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe"
+        } else if cfg!(target_os = "macos") {
+            "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos"
+        } else {
+            "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp"
+        };
+
+        let dl_ok = hidden_tokio_command("curl")
+            .args(["-L", "--fail", "-o", &target.to_string_lossy(), url])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .await
+            .map(|s| s.success())
+            .unwrap_or(false);
+
+        if dl_ok && target.exists() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if let Ok(meta) = std::fs::metadata(&target) {
+                    let mut perms = meta.permissions();
+                    perms.set_mode(0o755);
+                    let _ = std::fs::set_permissions(&target, perms);
+                }
+            }
+            return target.to_string_lossy().to_string();
+        }
+    }
+
+    resolved
 }
 
 fn resolution_label_and_hint(height: u32) -> (String, String) {
@@ -231,7 +322,7 @@ pub async fn analyze_url(url: &str) -> Result<VideoInfo, String> {
         return Err("Lütfen geçerli bir http:// veya https:// video bağlantısı girin.".to_string());
     }
 
-    let ytdlp = resolve_binary("yt-dlp");
+    let ytdlp = ensure_ytdlp_available().await;
     let output = hidden_tokio_command(&ytdlp)
         .args([
             "--dump-single-json",
@@ -569,7 +660,7 @@ pub async fn run_download(
         *out_dir = Some(opts.output_dir.clone());
     }
 
-    let ytdlp = resolve_binary("yt-dlp");
+    let ytdlp = ensure_ytdlp_available().await;
     let ffmpeg = resolve_binary("ffmpeg");
 
     let mut args: Vec<String> = vec![
@@ -862,7 +953,7 @@ pub fn cancel_active_download(state: &AppState) -> Result<(), String> {
 }
 
 pub async fn update_ytdlp_engine() -> Result<String, String> {
-    let ytdlp = resolve_binary("yt-dlp");
+    let ytdlp = ensure_ytdlp_available().await;
     let output = hidden_tokio_command(&ytdlp)
         .arg("-U")
         .stdout(Stdio::piped())
