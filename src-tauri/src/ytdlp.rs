@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::time::Instant;
 use tauri::{AppHandle, Emitter};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
@@ -11,19 +12,18 @@ use crate::state::AppState;
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
+const STANDARD_HEIGHTS: [u32; 9] = [144, 240, 360, 480, 720, 1080, 1440, 2160, 4320];
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct FormatOption {
-    pub id: String,
+pub struct ResolutionOption {
     pub height: u32,
-    pub fps: Option<u32>,
     pub label: String,
-    pub quality_badge: String,
-    pub codec: String,
-    pub ext: String,
-    pub filesize: Option<u64>,
-    pub has_audio: bool,
-    pub is_best: bool,
+    pub hint: String,
+    pub is_max: bool,
+    pub estimated_size: Option<u64>,
+    pub native_fps_list: Vec<u32>,
+    pub needs_scale: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -35,17 +35,20 @@ pub struct VideoInfo {
     pub duration: f64,
     pub uploader: String,
     pub platform: String,
-    pub formats: Vec<FormatOption>,
+    pub max_height: u32,
+    pub resolutions: Vec<ResolutionOption>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DownloadOptions {
     pub url: String,
-    pub mode: String, 
-    pub format_id: Option<String>,
-    pub has_audio: Option<bool>,
-    pub audio_format: Option<String>, 
+    pub mode: String,
+    pub target_height: Option<u32>,
+    pub target_fps: Option<u32>,
+    pub force_fps: Option<bool>,
+    pub needs_scale: Option<bool>,
+    pub audio_format: Option<String>,
     pub output_dir: String,
     pub cut_enabled: bool,
     pub start_sec: Option<f64>,
@@ -57,7 +60,7 @@ pub struct DownloadOptions {
 pub struct DownloadProgressPayload {
     pub percent: f64,
     pub speed: String,
-    pub eta: String,
+    pub eta_seconds: Option<u64>,
     pub stage: String,
 }
 
@@ -66,6 +69,8 @@ pub struct DownloadProgressPayload {
 pub struct DownloadResult {
     pub file_path: String,
     pub file_size: u64,
+    pub elapsed_seconds: u64,
+    pub avg_speed_mbps: Option<f64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -84,7 +89,6 @@ struct YtDlpRawJson {
 #[derive(Debug, Deserialize)]
 struct YtDlpRawFormat {
     format_id: Option<String>,
-    ext: Option<String>,
     vcodec: Option<String>,
     acodec: Option<String>,
     height: Option<u32>,
@@ -132,29 +136,34 @@ pub fn resolve_binary(name: &str) -> String {
     name.to_string()
 }
 
-fn friendly_codec_name(vcodec: &str) -> String {
-    let lower = vcodec.to_lowercase();
-    if lower.starts_with("avc1") || lower.contains("h264") {
-        "H.264 / MP4".to_string()
-    } else if lower.starts_with("av01") || lower.contains("av1") {
-        "AV1".to_string()
-    } else if lower.starts_with("vp9") || lower.starts_with("vp09") {
-        "VP9".to_string()
-    } else if lower.starts_with("hev1") || lower.starts_with("hvc1") || lower.contains("hevc") {
-        "HEVC".to_string()
-    } else if lower != "none" && !lower.is_empty() {
-        vcodec.split('.').next().unwrap_or(vcodec).to_uppercase()
-    } else {
-        "MP4".to_string()
+fn resolution_label_and_hint(height: u32) -> (String, String) {
+    match height {
+        144 => ("144p".into(), "Çok Hafif".into()),
+        240 => ("240p".into(), "Veri Dostu".into()),
+        360 => ("360p".into(), "Standart".into()),
+        480 => ("480p".into(), "SD".into()),
+        720 => ("720p".into(), "HD".into()),
+        1080 => ("1080p".into(), "Full HD".into()),
+        1440 => ("1440p (2K)".into(), "2K QHD".into()),
+        2160 => ("2160p (4K)".into(), "4K UHD".into()),
+        4320 => ("4320p (8K)".into(), "8K UHD".into()),
+        _ => (format!("{}p", height), "Maksimum".into()),
     }
 }
 
-fn resolution_label(height: u32) -> String {
-    match height {
-        h if h >= 2160 => "4K".to_string(),
-        h if h >= 1440 => "2K".to_string(),
-        _ => format!("{}p", height),
+fn normalize_fps(raw_fps: f64) -> Option<u32> {
+    if raw_fps <= 1.0 {
+        return None;
     }
+    let rounded = raw_fps.round() as u32;
+    let snapped = match rounded {
+        23..=25 => 24,
+        29..=31 => 30,
+        58..=62 => 60,
+        118..=122 => 120,
+        other => other,
+    };
+    Some(snapped)
 }
 
 fn normalize_platform(raw: &str) -> String {
@@ -253,6 +262,7 @@ pub async fn analyze_url(url: &str) -> Result<VideoInfo, String> {
         .map_err(|e| format!("Video bilgileri ayrıştırılamadı: {}", e))?;
 
     let raw_formats = raw.formats.unwrap_or_default();
+    let duration = raw.duration.unwrap_or(0.0);
 
     let best_audio_size: u64 = raw_formats
         .iter()
@@ -265,112 +275,125 @@ pub async fn analyze_url(url: &str) -> Result<VideoInfo, String> {
         .max()
         .unwrap_or(0);
 
-    struct Candidate<'a> {
-        fmt: &'a YtDlpRawFormat,
-        score: f64,
-        has_audio: bool,
-        size: Option<u64>,
-    }
-
-    let mut groups: HashMap<(u32, Option<u32>), Candidate> = HashMap::new();
-
-    for fmt in &raw_formats {
-        let vcodec = fmt.vcodec.as_deref().unwrap_or("none");
-        if vcodec == "none" || vcodec.is_empty() {
-            continue;
-        }
-        let height = match fmt.height {
-            Some(h) if h > 0 => h,
-            _ => continue,
-        };
-        let format_id = match &fmt.format_id {
-            Some(id) if !id.is_empty() => id,
-            _ => continue,
-        };
-        let _ = format_id;
-
-        let fps_opt = fmt.fps.and_then(|f| {
-            if f > 1.0 {
-                Some(f.round() as u32)
-            } else {
-                None
-            }
-        });
-
-        let acodec = fmt.acodec.as_deref().unwrap_or("none");
-        let has_audio = acodec != "none" && !acodec.is_empty();
-
-        let ext = fmt.ext.as_deref().unwrap_or("");
-        let is_mp4_h264 =
-            ext == "mp4" && (vcodec.starts_with("avc1") || vcodec.to_lowercase().contains("h264"));
-        let compat_bonus = if is_mp4_h264 {
-            10000.0
-        } else if ext == "mp4" {
-            5000.0
-        } else {
-            0.0
-        };
-        let score = compat_bonus + fmt.tbr.unwrap_or(0.0);
-
-        let raw_size = fmt.filesize.or(fmt.filesize_approx);
-        let est_size = raw_size.map(|s| {
-            if has_audio {
-                s
-            } else {
-                s + best_audio_size
-            }
-        });
-
-        let key = (height, fps_opt);
-        let replace = match groups.get(&key) {
-            None => true,
-            Some(existing) => score > existing.score,
-        };
-        if replace {
-            groups.insert(
-                key,
-                Candidate {
-                    fmt,
-                    score,
-                    has_audio,
-                    size: est_size,
-                },
-            );
-        }
-    }
-
-    let mut options: Vec<FormatOption> = groups
-        .into_iter()
-        .map(|((height, fps_opt), cand)| {
-            let res = resolution_label(height);
-            let label = match fps_opt {
-                Some(fps) if fps > 0 => format!("{} • {} FPS", res, fps),
-                _ => res.clone(),
-            };
-            let vcodec = cand.fmt.vcodec.as_deref().unwrap_or("");
-            FormatOption {
-                id: cand.fmt.format_id.clone().unwrap_or_default(),
-                height,
-                fps: fps_opt,
-                label,
-                quality_badge: res,
-                codec: friendly_codec_name(vcodec),
-                ext: cand.fmt.ext.clone().unwrap_or_else(|| "mp4".to_string()),
-                filesize: cand.size,
-                has_audio: cand.has_audio,
-                is_best: false,
-            }
+    let video_formats: Vec<&YtDlpRawFormat> = raw_formats
+        .iter()
+        .filter(|f| {
+            let v = f.vcodec.as_deref().unwrap_or("none");
+            let id = f.format_id.as_deref().unwrap_or("");
+            v != "none" && !v.is_empty() && !id.is_empty() && f.height.unwrap_or(0) > 0
         })
         .collect();
 
-    options.sort_by(|a, b| {
-        b.height
-            .cmp(&a.height)
-            .then_with(|| b.fps.unwrap_or(0).cmp(&a.fps.unwrap_or(0)))
-    });
+    let max_height = video_formats
+        .iter()
+        .filter_map(|f| f.height)
+        .max()
+        .unwrap_or(0);
 
-    if let Some(first) = options.first_mut() {
-        first.is_best = true;
+    let min_available_height = video_formats
+        .iter()
+        .filter_map(|f| f.height)
+        .min()
+        .unwrap_or(0);
+
+    let mut target_heights: Vec<u32> = STANDARD_HEIGHTS
+        .iter()
+        .copied()
+        .filter(|&h| h <= max_height)
+        .collect();
+
+    if max_height > 0 && !target_heights.contains(&max_height) {
+        target_heights.push(max_height);
+    }
+
+    let mut resolutions: Vec<ResolutionOption> = Vec::new();
+
+    for &h in &target_heights {
+        let exact_matches: Vec<&&YtDlpRawFormat> = video_formats
+            .iter()
+            .filter(|f| f.height == Some(h))
+            .collect();
+
+        let fallback_matches: Vec<&&YtDlpRawFormat> = if exact_matches.is_empty() {
+            let mut closest_le: Vec<&&YtDlpRawFormat> = video_formats
+                .iter()
+                .filter(|f| f.height.unwrap_or(0) <= h)
+                .collect();
+            if closest_le.is_empty() {
+                video_formats.iter().collect()
+            } else {
+                let best_h = closest_le
+                    .iter()
+                    .filter_map(|f| f.height)
+                    .max()
+                    .unwrap_or(0);
+                closest_le.retain(|f| f.height == Some(best_h));
+                closest_le
+            }
+        } else {
+            exact_matches.clone()
+        };
+
+        let mut fps_set: HashSet<u32> = HashSet::new();
+        for f in &fallback_matches {
+            if let Some(fps) = f.fps.and_then(normalize_fps) {
+                fps_set.insert(fps);
+            }
+        }
+        let mut native_fps_list: Vec<u32> = fps_set.into_iter().collect();
+        native_fps_list.sort_unstable();
+
+        let best_fmt = fallback_matches.iter().max_by(|a, b| {
+            let ta = a.tbr.unwrap_or(0.0);
+            let tb = b.tbr.unwrap_or(0.0);
+            ta.partial_cmp(&tb).unwrap_or(std::cmp::Ordering::Equal)
+        });
+
+        let estimated_size = best_fmt.and_then(|f| {
+            let acodec = f.acodec.as_deref().unwrap_or("none");
+            let has_audio = acodec != "none" && !acodec.is_empty();
+            let base_vsize = f.filesize.or(f.filesize_approx).or_else(|| {
+                if duration > 0.0 {
+                    f.tbr.map(|tbr| ((tbr * 1000.0 / 8.0) * duration) as u64)
+                } else {
+                    None
+                }
+            });
+            base_vsize.map(|vs| {
+                let scaled_vs = if exact_matches.is_empty() {
+                    if let Some(src_h) = f.height {
+                        if src_h > h && src_h > 0 {
+                            ((vs as f64) * ((h as f64) / (src_h as f64)).powi(2)).max(100_000.0)
+                                as u64
+                        } else {
+                            vs
+                        }
+                    } else {
+                        vs
+                    }
+                } else {
+                    vs
+                };
+                if has_audio {
+                    scaled_vs
+                } else {
+                    scaled_vs + best_audio_size
+                }
+            })
+        });
+
+        let needs_scale = min_available_height > h;
+        let (label, hint) = resolution_label_and_hint(h);
+
+        resolutions.push(ResolutionOption {
+            height: h,
+            label,
+            hint,
+            is_max: h == max_height,
+            estimated_size,
+            native_fps_list,
+            needs_scale,
+        });
     }
 
     let platform_raw = raw
@@ -387,10 +410,11 @@ pub async fn analyze_url(url: &str) -> Result<VideoInfo, String> {
         url: trimmed.to_string(),
         title: raw.title.unwrap_or_else(|| "Başlıksız Video".to_string()),
         thumbnail: raw.thumbnail,
-        duration: raw.duration.unwrap_or(0.0),
+        duration,
         uploader,
         platform: normalize_platform(&platform_raw),
-        formats: options,
+        max_height,
+        resolutions,
     })
 }
 
@@ -420,11 +444,122 @@ fn cleanup_part_files(dir: &str) {
     }
 }
 
+fn parse_speed_bytes_per_sec(speed_str: &str) -> Option<f64> {
+    let cleaned = speed_str.trim();
+    if cleaned.is_empty() || cleaned == "NA" || cleaned == "Unknown" {
+        return None;
+    }
+    let without_s = cleaned.trim_end_matches("/s").trim();
+    let units: [(&str, f64); 8] = [
+        ("GiB", 1024.0 * 1024.0 * 1024.0),
+        ("MiB", 1024.0 * 1024.0),
+        ("KiB", 1024.0),
+        ("GB", 1_000_000_000.0),
+        ("MB", 1_000_000.0),
+        ("KB", 1_000.0),
+        ("B", 1.0),
+        ("iB", 1.0),
+    ];
+    for (suffix, mult) in units {
+        if let Some(num_part) = without_s.strip_suffix(suffix) {
+            if let Ok(val) = num_part.trim().parse::<f64>() {
+                if val > 0.0 {
+                    return Some(val * mult);
+                }
+            }
+        }
+    }
+    None
+}
+
+async fn postprocess_video_with_ffmpeg(
+    ffmpeg_bin: &str,
+    input_path: &str,
+    target_height: Option<u32>,
+    target_fps: Option<u32>,
+    state: &AppState,
+) -> Result<(), String> {
+    let in_p = Path::new(input_path);
+    let parent = in_p.parent().unwrap_or_else(|| Path::new("."));
+    let stem = in_p
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("output");
+    let ext = in_p.extension().and_then(|e| e.to_str()).unwrap_or("mp4");
+    let temp_out = parent.join(format!("{}.notload_tmp.{}", stem, ext));
+    let temp_out_str = temp_out.to_string_lossy().to_string();
+
+    let mut args: Vec<String> = vec!["-y".into(), "-i".into(), input_path.to_string()];
+
+    if let Some(h) = target_height {
+        args.push("-vf".into());
+        args.push(format!("scale=-2:{}", h));
+    }
+
+    if let Some(fps) = target_fps {
+        args.push("-r".into());
+        args.push(fps.to_string());
+    }
+
+    args.extend([
+        "-c:v".into(),
+        "libx264".into(),
+        "-preset".into(),
+        "veryfast".into(),
+        "-crf".into(),
+        "18".into(),
+        "-c:a".into(),
+        "aac".into(),
+        "-movflags".into(),
+        "+faststart".into(),
+        temp_out_str.clone(),
+    ]);
+
+    let child = hidden_tokio_command(ffmpeg_bin)
+        .args(&args)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("FFmpeg dönüştürme başlatılamadı: {}", e))?;
+
+    if let Some(pid) = child.id() {
+        if let Ok(mut guard) = state.active_pid.lock() {
+            *guard = Some(pid);
+        }
+    }
+
+    let output = child
+        .wait_with_output()
+        .await
+        .map_err(|e| format!("FFmpeg işlemi başarısız: {}", e))?;
+
+    if let Ok(mut guard) = state.active_pid.lock() {
+        *guard = None;
+    }
+
+    let was_cancelled = state.cancelled.lock().map(|g| *g).unwrap_or(false);
+    if was_cancelled {
+        let _ = std::fs::remove_file(&temp_out);
+        return Err("İndirme kullanıcı tarafından iptal edildi.".to_string());
+    }
+
+    if !output.status.success() {
+        let _ = std::fs::remove_file(&temp_out);
+        let err = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("FFmpeg dönüştürme hatası: {}", err.lines().last().unwrap_or("")));
+    }
+
+    std::fs::rename(&temp_out, in_p).map_err(|e| format!("Çıktı dosyası taşınamadı: {}", e))?;
+    Ok(())
+}
+
 pub async fn run_download(
     app: AppHandle,
     state: &AppState,
     opts: DownloadOptions,
 ) -> Result<DownloadResult, String> {
+    let started_at = Instant::now();
+
     {
         let mut cancelled = state.cancelled.lock().map_err(|e| e.to_string())?;
         *cancelled = false;
@@ -441,7 +576,7 @@ pub async fn run_download(
         "--newline".into(),
         "--progress".into(),
         "--progress-template".into(),
-        "download:%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s".into(),
+        "download:%(progress._percent_str)s|%(progress._speed_str)s|%(progress.eta)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s".into(),
         "--no-playlist".into(),
         "--windows-filenames".into(),
         "--no-warnings".into(),
@@ -460,7 +595,11 @@ pub async fn run_download(
         }
     }
 
-    if opts.mode == "audio" {
+    let is_audio = opts.mode == "audio";
+    let force_fps = opts.force_fps.unwrap_or(false);
+    let needs_scale = opts.needs_scale.unwrap_or(false);
+
+    if is_audio {
         let audio_fmt = opts.audio_format.as_deref().unwrap_or("mp3");
         args.push("-x".into());
         args.push("--audio-format".into());
@@ -472,18 +611,29 @@ pub async fn run_download(
             args.push("--embed-thumbnail".into());
         }
     } else {
-        let fmt_id = opts.format_id.as_deref().unwrap_or("bestvideo");
-        let has_audio = opts.has_audio.unwrap_or(false);
-        let format_selector = if has_audio {
-            format!("{}/best", fmt_id)
+        let h = opts.target_height.unwrap_or(1080);
+        let fps_filter = if !force_fps {
+            opts.target_fps
+                .map(|fps| format!("[fps<={}]", fps + 2))
+                .unwrap_or_default()
         } else {
-            format!("{}+bestaudio[ext=m4a]/{}+bestaudio/best", fmt_id, fmt_id)
+            String::new()
         };
+
+        let selector = if needs_scale {
+            "bestvideo+bestaudio[ext=m4a]/bestvideo+bestaudio/best".to_string()
+        } else {
+            format!(
+                "bestvideo[height<={}]{}+bestaudio[ext=m4a]/bestvideo[height<={}]{}+bestaudio/best[height<={}]/bestvideo+bestaudio/best",
+                h, fps_filter, h, fps_filter, h
+            )
+        };
+
         args.push("-f".into());
-        args.push(format_selector);
+        args.push(selector);
         args.push("--merge-output-format".into());
         args.push("mp4".into());
-        if !opts.cut_enabled {
+        if !opts.cut_enabled && !force_fps && !needs_scale {
             args.push("--postprocessor-args".into());
             args.push("Merger:-c:v copy -c:a aac".into());
         }
@@ -527,10 +677,10 @@ pub async fn run_download(
 
     let app_clone = app.clone();
     let cut_enabled = opts.cut_enabled;
-    let is_audio = opts.mode == "audio";
 
     let stdout_task = tokio::spawn(async move {
         let mut final_file: Option<String> = None;
+        let mut speed_samples: Vec<f64> = Vec::new();
         if let Some(out) = stdout {
             let mut reader = BufReader::new(out).lines();
             while let Ok(Some(line)) = reader.next_line().await {
@@ -541,30 +691,52 @@ pub async fn run_download(
                 }
                 if let Some(rest) = trimmed.strip_prefix("download:") {
                     let parts: Vec<&str> = rest.split('|').collect();
-                    if parts.len() >= 3 {
+                    if parts.len() >= 6 {
                         let pct_str = parts[0].trim().trim_end_matches('%');
                         let percent = pct_str.parse::<f64>().unwrap_or(0.0).clamp(0.0, 100.0);
-                        let speed = parts[1].trim();
-                        let eta = parts[2].trim();
+                        let speed_raw = parts[1].trim();
+                        let eta_raw = parts[2].trim();
+                        let downloaded_bytes = parts[3].trim().parse::<u64>().ok();
+                        let total_bytes = parts[4]
+                            .trim()
+                            .parse::<u64>()
+                            .ok()
+                            .or_else(|| parts[5].trim().parse::<u64>().ok());
+
+                        let speed_bps = parse_speed_bytes_per_sec(speed_raw);
+                        if let Some(bps) = speed_bps {
+                            speed_samples.push(bps / (1024.0 * 1024.0));
+                        }
+
+                        let eta_seconds = eta_raw
+                            .parse::<f64>()
+                            .ok()
+                            .map(|v| v.max(0.0).ceil() as u64)
+                            .or_else(|| {
+                                match (downloaded_bytes, total_bytes, speed_bps) {
+                                    (Some(dl), Some(tot), Some(bps)) if tot > dl && bps > 0.0 => {
+                                        Some(((tot - dl) as f64 / bps).ceil() as u64)
+                                    }
+                                    _ => None,
+                                }
+                            });
+
                         let stage = if cut_enabled {
-                            "Kesit indiriliyor ve işleniyor...".to_string()
+                            "Kesit indiriliyor...".to_string()
                         } else {
                             "İndiriliyor...".to_string()
                         };
+
                         let _ = app_clone.emit(
                             "download-progress",
                             DownloadProgressPayload {
                                 percent,
-                                speed: if speed == "NA" || speed.is_empty() {
+                                speed: if speed_raw == "NA" || speed_raw.is_empty() {
                                     "—".to_string()
                                 } else {
-                                    speed.to_string()
+                                    speed_raw.to_string()
                                 },
-                                eta: if eta == "NA" || eta.is_empty() {
-                                    "—".to_string()
-                                } else {
-                                    eta.to_string()
-                                },
+                                eta_seconds,
                                 stage,
                             },
                         );
@@ -572,44 +744,24 @@ pub async fn run_download(
                     continue;
                 }
 
-                if trimmed.contains("[Merger]") {
+                if trimmed.contains("[Merger]")
+                    || trimmed.contains("[ExtractAudio]")
+                    || trimmed.contains("[ModifyChapters]")
+                    || trimmed.contains("[Fixup")
+                {
                     let _ = app_clone.emit(
                         "download-progress",
                         DownloadProgressPayload {
                             percent: 99.0,
                             speed: "—".to_string(),
-                            eta: "00:01".to_string(),
-                            stage: "FFmpeg ile birleştiriliyor...".to_string(),
-                        },
-                    );
-                } else if trimmed.contains("[ExtractAudio]") {
-                    let _ = app_clone.emit(
-                        "download-progress",
-                        DownloadProgressPayload {
-                            percent: 99.0,
-                            speed: "—".to_string(),
-                            eta: "00:01".to_string(),
-                            stage: if is_audio {
-                                "Ses formatına dönüştürülüyor...".to_string()
-                            } else {
-                                "FFmpeg ile işleniyor...".to_string()
-                            },
-                        },
-                    );
-                } else if trimmed.contains("[ModifyChapters]") || trimmed.contains("[Fixup") {
-                    let _ = app_clone.emit(
-                        "download-progress",
-                        DownloadProgressPayload {
-                            percent: 99.5,
-                            speed: "—".to_string(),
-                            eta: "00:01".to_string(),
-                            stage: "Dosya sonlandırılıyor...".to_string(),
+                            eta_seconds: None,
+                            stage: "İşleniyor / Birleştiriliyor...".to_string(),
                         },
                     );
                 }
             }
         }
-        final_file
+        (final_file, speed_samples)
     });
 
     let stderr_task = tokio::spawn(async move {
@@ -625,7 +777,7 @@ pub async fn run_download(
     });
 
     let status = child.wait().await;
-    let final_file = stdout_task.await.unwrap_or(None);
+    let (final_file, speed_samples) = stdout_task.await.unwrap_or((None, Vec::new()));
     let stderr_text = stderr_task.await.unwrap_or_default();
 
     if let Ok(mut guard) = state.active_pid.lock() {
@@ -641,10 +793,42 @@ pub async fn run_download(
     match status {
         Ok(s) if s.success() => {
             let path = final_file.unwrap_or_else(|| opts.output_dir.clone());
+
+            if !is_audio && (needs_scale || force_fps) && Path::new(&path).is_file() {
+                let _ = app.emit(
+                    "download-progress",
+                    DownloadProgressPayload {
+                        percent: 99.5,
+                        speed: "—".to_string(),
+                        eta_seconds: None,
+                        stage: "İşleniyor / Birleştiriliyor...".to_string(),
+                    },
+                );
+                postprocess_video_with_ffmpeg(
+                    &ffmpeg,
+                    &path,
+                    if needs_scale { opts.target_height } else { None },
+                    if force_fps { opts.target_fps } else { None },
+                    state,
+                )
+                .await?;
+            }
+
             let file_size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+            let elapsed_seconds = started_at.elapsed().as_secs().max(1);
+            let avg_speed_mbps = if !speed_samples.is_empty() {
+                Some(speed_samples.iter().sum::<f64>() / speed_samples.len() as f64)
+            } else if file_size > 0 {
+                Some((file_size as f64 / (1024.0 * 1024.0)) / elapsed_seconds as f64)
+            } else {
+                None
+            };
+
             Ok(DownloadResult {
                 file_path: path,
                 file_size,
+                elapsed_seconds,
+                avg_speed_mbps,
             })
         }
         Ok(_) => Err(translate_ytdlp_error(&stderr_text)),
@@ -699,7 +883,10 @@ pub async fn update_ytdlp_engine() -> Result<String, String> {
         if combined.contains("permission") || combined.contains("access is denied") {
             Err("Güncelleme için yönetici izni gerekebilir veya winget ile güncelleyin.".to_string())
         } else {
-            Err(format!("Güncelleme başarısız: {}", if stderr.is_empty() { stdout } else { stderr }))
+            Err(format!(
+                "Güncelleme başarısız: {}",
+                if stderr.is_empty() { stdout } else { stderr }
+            ))
         }
     } else {
         Ok("Motor güncelleme kontrolü tamamlandı.".to_string())

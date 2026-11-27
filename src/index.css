@@ -2,19 +2,56 @@
 
 @layer base {
   :root {
+    --bg-app: #0b0d12;
+    --bg-sidebar: #0f1219;
+    --bg-card: rgba(20, 24, 33, 0.84);
+    --bg-input: rgba(11, 13, 18, 0.88);
+    --bg-subtle: rgba(255, 255, 255, 0.05);
+    --border-subtle: rgba(255, 255, 255, 0.08);
+    --border-strong: rgba(255, 255, 255, 0.16);
+    --text-primary: #f1f5f9;
+    --text-secondary: #94a3b8;
+    --text-muted: #64748b;
     color-scheme: dark;
     font-family: "Inter", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
   }
 
+  :root[data-theme="light"] {
+    --bg-app: #f3f6fb;
+    --bg-sidebar: #ffffff;
+    --bg-card: rgba(255, 255, 255, 0.94);
+    --bg-input: #eef2f7;
+    --bg-subtle: rgba(15, 23, 42, 0.05);
+    --border-subtle: rgba(15, 23, 42, 0.09);
+    --border-strong: rgba(15, 23, 42, 0.18);
+    --text-primary: #0f172a;
+    --text-secondary: #475569;
+    --text-muted: #64748b;
+    color-scheme: light;
+  }
+
   body {
-    background-color: #0b0d12;
-    color: #f1f5f9;
+    background-color: var(--bg-app);
+    color: var(--text-primary);
     user-select: none;
+    transition: background-color 0.22s ease, color 0.22s ease;
   }
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+.bento-card {
+  background: var(--bg-card);
+  backdrop-filter: blur(16px);
+  border: 1px solid var(--border-subtle);
+  box-shadow: 0 10px 28px -12px rgba(0, 0, 0, 0.22);
+  transition: border-color 0.2s ease, background-color 0.22s ease, box-shadow 0.2s ease;
+}
+
+.bento-card:hover {
+  border-color: var(--border-strong);
 }
 
 ::-webkit-scrollbar {
@@ -27,12 +64,12 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(148, 163, 184, 0.28);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.22);
+  background: rgba(148, 163, 184, 0.45);
 }
 
 .notload-range-input {
@@ -58,7 +95,7 @@
 
 .notload-range-input::-webkit-slider-thumb:hover {
   transform: scale(1.1);
-  box-shadow: 0 0 16px rgba(56, 189, 248, 0.8);
+  box-shadow: 0 0 16px rgba(56, 189, 248, 0.85);
 }
 
 @keyframes fadeSlideUp {

@@ -59,6 +59,26 @@ export function formatExactBytes(bytes: number): string {
   return `${value >= 100 ? value.toFixed(0) : value.toFixed(1)} ${units[idx]}`;
 }
 
+export function formatEstimatedSeconds(seconds: number): string {
+  const s = Math.max(1, Math.round(seconds));
+  if (s < 60) {
+    return `~${s} saniye`;
+  }
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return rem > 0 ? `~${m} dk ${rem} sn` : `~${m} dk`;
+}
+
+export function formatLiveCountdown(seconds: number): string {
+  const total = Math.max(0, Math.round(seconds));
+  if (total < 60) {
+    return `${total} saniye kaldı`;
+  }
+  const m = Math.floor(total / 60);
+  const rem = total % 60;
+  return `${m} dk ${rem} sn kaldı (${total} sn)`;
+}
+
 export function extractUrlFromText(text: string): string | null {
   const match = text.match(/https?:\/\/[^\s"'<>]+/i);
   return match ? match[0].trim() : null;

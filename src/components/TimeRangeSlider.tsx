@@ -117,11 +117,16 @@ export function TimeRangeSlider({
                 if (e.key === "Enter") commitStartText();
               }}
               placeholder="00:00"
-              className="w-20 px-2.5 py-1.5 rounded-lg bg-[#0B0D12]/90 border border-white/[0.1] focus:border-sky-400/70 focus:outline-none text-xs font-medium text-slate-100 text-center tabular-nums transition-colors"
+              style={{
+                backgroundColor: "var(--bg-input)",
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-primary)",
+              }}
+              className="w-20 px-2.5 py-1.5 rounded-lg border focus:border-sky-400/70 focus:outline-none text-xs font-medium text-center tabular-nums transition-colors"
             />
           </label>
 
-          <span className="text-slate-600 text-xs">→</span>
+          <span className="text-slate-500 text-xs">→</span>
 
           <label className="flex items-center gap-2 text-xs text-slate-400">
             <span>Bitiş</span>
@@ -134,7 +139,12 @@ export function TimeRangeSlider({
                 if (e.key === "Enter") commitEndText();
               }}
               placeholder={formatDuration(safeDuration)}
-              className="w-20 px-2.5 py-1.5 rounded-lg bg-[#0B0D12]/90 border border-white/[0.1] focus:border-sky-400/70 focus:outline-none text-xs font-medium text-slate-100 text-center tabular-nums transition-colors"
+              style={{
+                backgroundColor: "var(--bg-input)",
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-primary)",
+              }}
+              className="w-20 px-2.5 py-1.5 rounded-lg border focus:border-sky-400/70 focus:outline-none text-xs font-medium text-center tabular-nums transition-colors"
             />
           </label>
         </div>
