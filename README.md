@@ -5,7 +5,12 @@
 
   <p>
     <a href="https://github.com/notemov/notload/releases/latest">
-      <img src="https://img.shields.io/badge/İndir-v1.0.0%20Setup-6366F1?style=for-the-badge&logo=windows" alt="İndir" />
+      <img src="https://img.shields.io/badge/notload%20Kurulum%20(Windows%20.exe)-v2.1.0-6366F1?style=for-the-badge&logo=windows" alt="notload Kurulum Windows" />
+    </a>
+  </p>
+  <p>
+    <a href="https://github.com/notemov/notload/releases/download/v2.1.0/notload-kurulum-mobile.apk">
+      <img src="https://img.shields.io/badge/notload%20Kurulum%20Mobile%20(Android%20.apk)-v2.1.0-10B981?style=for-the-badge&logo=android" alt="notload Kurulum Mobile" />
     </a>
   </p>
 </div>
@@ -27,15 +32,13 @@
 
 ## Kurulum
 
-### Hazır Kurulum Paketi (Önerilen)
+### Hazır Kurulum Paketi (Windows)
 
-1. [Releases](https://github.com/notemov/notload/releases/latest) sayfasından `notload_1.0.0_x64-setup.exe` dosyasını indirin ve çalıştırın.
-2. Sisteminizde `yt-dlp` ve `ffmpeg` kurulu olmalıdır (eksikse PowerShell üzerinden kurabilirsiniz):
+1. [Releases](https://github.com/notemov/notload/releases/latest) sayfasından `notload_1.0.0_x64-setup.exe` dosyasını indirin ve çalıştırın (`yt-dlp` ve `ffmpeg` içine gömülüdür).
 
-```powershell
-winget install -e --id yt-dlp.yt-dlp
-winget install -e --id Gyan.FFmpeg
-```
+### notload Kurulum Mobile (Android)
+
+1. [notload-kurulum-mobile.apk](https://github.com/notemov/notload/releases/download/v2.1.0/notload-kurulum-mobile.apk) dosyasını telefonunuza indirip kurun (`yt-dlp` ve `ffmpeg` gömülüdür).
 
 ---
 
