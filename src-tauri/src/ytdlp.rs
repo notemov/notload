@@ -250,16 +250,14 @@ pub async fn ensure_ffmpeg_available() -> String {
     #[cfg(target_os = "macos")]
     if let Some(bin_dir) = local_bin_dir() {
         let _ = std::fs::create_dir_all(&bin_dir);
-        let zip_path = bin_dir.join("ffmpeg.zip");
         let target = bin_dir.join("ffmpeg");
+        let url = if cfg!(target_arch = "aarch64") {
+            "https://github.com/eugeneware/ffmpeg-static/releases/latest/download/ffmpeg-darwin-arm64"
+        } else {
+            "https://github.com/eugeneware/ffmpeg-static/releases/latest/download/ffmpeg-darwin-x64"
+        };
         let dl_ok = hidden_tokio_command("curl")
-            .args([
-                "-L",
-                "--fail",
-                "-o",
-                &zip_path.to_string_lossy(),
-                "https://evermeet.cx/ffmpeg/getrelease/ffmpeg/zip",
-            ])
+            .args(["-L", "--fail", "-o", &target.to_string_lossy(), url])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status()
@@ -267,28 +265,14 @@ pub async fn ensure_ffmpeg_available() -> String {
             .map(|s| s.success())
             .unwrap_or(false);
 
-        if dl_ok && zip_path.exists() {
-            let _ = hidden_tokio_command("unzip")
-                .args([
-                    "-o",
-                    &zip_path.to_string_lossy(),
-                    "-d",
-                    &bin_dir.to_string_lossy(),
-                ])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .await;
-            let _ = std::fs::remove_file(&zip_path);
-            if target.exists() {
-                use std::os::unix::fs::PermissionsExt;
-                if let Ok(meta) = std::fs::metadata(&target) {
-                    let mut perms = meta.permissions();
-                    perms.set_mode(0o755);
-                    let _ = std::fs::set_permissions(&target, perms);
-                }
-                return target.to_string_lossy().to_string();
+        if dl_ok && target.exists() {
+            use std::os::unix::fs::PermissionsExt;
+            if let Ok(meta) = std::fs::metadata(&target) {
+                let mut perms = meta.permissions();
+                perms.set_mode(0o755);
+                let _ = std::fs::set_permissions(&target, perms);
             }
+            return target.to_string_lossy().to_string();
         }
     }
 

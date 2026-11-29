@@ -1,0 +1,80 @@
+name: Build Apple MacBook (.dmg) & Windows (.exe)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+            target: aarch64-apple-darwin
+            args: --target aarch64-apple-darwin --bundles dmg
+          - platform: macos-latest
+            target: x86_64-apple-darwin
+            args: --target x86_64-apple-darwin --bundles dmg
+          - platform: windows-latest
+            target: x86_64-pc-windows-msvc
+            args: --bundles nsis
+
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Bundle yt-dlp & ffmpeg for Apple MacBook (macOS)
+        if: matrix.platform == 'macos-latest'
+        run: |
+          mkdir -p src-tauri/resources/bin
+          curl -L --fail -o src-tauri/resources/bin/yt-dlp https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos
+          chmod +x src-tauri/resources/bin/yt-dlp
+          if [ "${{ matrix.target }}" = "aarch64-apple-darwin" ]; then
+            curl -L --fail -o src-tauri/resources/bin/ffmpeg https://github.com/eugeneware/ffmpeg-static/releases/latest/download/ffmpeg-darwin-arm64
+          else
+            curl -L --fail -o src-tauri/resources/bin/ffmpeg https://github.com/eugeneware/ffmpeg-static/releases/latest/download/ffmpeg-darwin-x64
+          fi
+          chmod +x src-tauri/resources/bin/ffmpeg
+
+      - name: Bundle yt-dlp & ffmpeg for Windows
+        if: matrix.platform == 'windows-latest'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path src-tauri/resources/bin | Out-Null
+          curl.exe -L --fail -o src-tauri/resources/bin/yt-dlp.exe https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe
+          curl.exe -L --fail -o ffmpeg.zip https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip
+          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg_tmp -Force
+          $ff = Get-ChildItem -Path ffmpeg_tmp -Filter ffmpeg.exe -Recurse | Select-Object -First 1
+          Copy-Item $ff.FullName src-tauri/resources/bin/ffmpeg.exe -Force
+
+      - name: Build Tauri Installer
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: "notload ${{ github.ref_name }}"
+          releaseBody: "Windows (.exe) ve Apple Bilgisayar / MacBook (macOS .dmg — Apple Silicon ve Intel) kurulum paketleri."
+          releaseDraft: false
+          prerelease: false
+          args: ${{ matrix.args }}
