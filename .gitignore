@@ -1,7 +1,8 @@
 node_modules/
 dist/
 src-tauri/target/
-src-tauri/resources/bin/
+src-tauri/resources/bin/*
+!src-tauri/resources/bin/.gitkeep
 *.exe
 *.log
 .DS_Store
