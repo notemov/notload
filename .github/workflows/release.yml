@@ -50,9 +50,9 @@ jobs:
           BIN=src-tauri/resources/bin
           mkdir -p "$BIN"
           # yt-dlp_macos is already a universal2 binary.
-          curl -L --fail -o "$BIN/yt-dlp" https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos
-          curl -L --fail -o ffmpeg-arm64 https://github.com/eugeneware/ffmpeg-static/releases/latest/download/ffmpeg-darwin-arm64
-          curl -L --fail -o ffmpeg-x64 https://github.com/eugeneware/ffmpeg-static/releases/latest/download/ffmpeg-darwin-x64
+          curl -L --fail --retry 5 --retry-all-errors --retry-delay 10 -o "$BIN/yt-dlp" https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos
+          curl -L --fail --retry 5 --retry-all-errors --retry-delay 10 -o ffmpeg-arm64 https://github.com/eugeneware/ffmpeg-static/releases/latest/download/ffmpeg-darwin-arm64
+          curl -L --fail --retry 5 --retry-all-errors --retry-delay 10 -o ffmpeg-x64 https://github.com/eugeneware/ffmpeg-static/releases/latest/download/ffmpeg-darwin-x64
           lipo -create ffmpeg-arm64 ffmpeg-x64 -output "$BIN/ffmpeg"
           chmod +x "$BIN/yt-dlp" "$BIN/ffmpeg"
           # Apple Silicon refuses to run code without a valid signature: give both helpers an ad-hoc signature.
@@ -67,8 +67,8 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path src-tauri/resources/bin | Out-Null
-          curl.exe -L --fail -o src-tauri/resources/bin/yt-dlp.exe https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe
-          curl.exe -L --fail -o ffmpeg.zip https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip
+          curl.exe -L --fail --retry 5 --retry-all-errors --retry-delay 10 -o src-tauri/resources/bin/yt-dlp.exe https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe
+          curl.exe -L --fail --retry 5 --retry-all-errors --retry-delay 10 -o ffmpeg.zip https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip
           Expand-Archive ffmpeg.zip -DestinationPath ffmpeg_tmp -Force
           $ff = Get-ChildItem -Path ffmpeg_tmp -Filter ffmpeg.exe -Recurse | Select-Object -First 1
           Copy-Item $ff.FullName src-tauri/resources/bin/ffmpeg.exe -Force
