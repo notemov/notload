@@ -16,7 +16,9 @@ jobs:
       matrix:
         include:
           # One universal .dmg that runs on both Apple Silicon (M1-M4) and Intel Macs.
-          - platform: macos-latest
+          # Intel runner: GitHub's arm64 macOS runners were not being assigned (capacity);
+          # the universal build cross-compiles the Apple Silicon half here just fine.
+          - platform: macos-15-intel
             rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
             args: --target universal-apple-darwin --bundles dmg
           - platform: windows-latest
