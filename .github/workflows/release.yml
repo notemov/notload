@@ -100,8 +100,14 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           set -euo pipefail
-          APP=$(find src-tauri/target/universal-apple-darwin/release/bundle/macos -maxdepth 1 -name "*.app" | head -n 1)
-          echo "App: $APP"
+          # Check the app exactly as users get it: from inside the .dmg.
+          DMG=$(find src-tauri/target/universal-apple-darwin/release/bundle/dmg -maxdepth 1 -name "*.dmg" | head -n 1)
+          echo "DMG: $DMG"
+          MNT=$(mktemp -d)
+          hdiutil attach "$DMG" -nobrowse -readonly -mountpoint "$MNT"
+          trap 'hdiutil detach "$MNT" -force || true' EXIT
+          APP="$MNT/notload.app"
+          ls "$MNT"
           codesign --verify --deep --strict --verbose=2 "$APP"
           codesign -dv "$APP" 2>&1 | grep -E "Signature|Identifier|Format"
           lipo -info "$APP/Contents/MacOS/notload"
