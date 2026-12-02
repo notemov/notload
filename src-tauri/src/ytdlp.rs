@@ -105,6 +105,13 @@ pub fn hidden_tokio_command(program: &str) -> Command {
     {
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
+    // macOS/Linux: run each tool in its own process group so cancelling can kill the
+    // whole tree (yt-dlp_macos is a PyInstaller binary that runs as a parent + child,
+    // and yt-dlp starts ffmpeg as a child too).
+    #[cfg(unix)]
+    {
+        cmd.process_group(0);
+    }
     cmd
 }
 
@@ -123,6 +130,62 @@ pub fn local_bin_dir() -> Option<PathBuf> {
     dirs::data_local_dir().map(|d| d.join("notload").join("bin"))
 }
 
+fn bundled_binary_path(exe_name: &str) -> Option<PathBuf> {
+    let curr_exe = std::env::current_exe().ok()?;
+    let exe_dir = curr_exe.parent()?;
+    let candidates = [
+        exe_dir.join("resources").join("bin").join(exe_name),
+        exe_dir.join("bin").join(exe_name),
+        exe_dir.join(exe_name),
+        exe_dir.join("..").join("Resources").join("resources").join("bin").join(exe_name),
+        exe_dir.join("..").join("Resources").join("bin").join(exe_name),
+    ];
+    candidates.into_iter().find(|p| p.is_file())
+}
+
+/// macOS: make a helper binary executable and remove the Gatekeeper quarantine flag.
+/// A quarantined, non-notarized helper (yt-dlp / ffmpeg) is blocked when the app starts it.
+#[cfg(target_os = "macos")]
+fn make_runnable_on_macos(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    if let Ok(meta) = std::fs::metadata(path) {
+        let mut perms = meta.permissions();
+        if perms.mode() & 0o111 != 0o111 {
+            perms.set_mode(0o755);
+            let _ = std::fs::set_permissions(path, perms);
+        }
+    }
+    let _ = std::process::Command::new("/usr/bin/xattr")
+        .args(["-d", "com.apple.quarantine"])
+        .arg(path)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+/// macOS: copy the helper binaries bundled inside notload.app to
+/// ~/Library/Application Support/notload/bin and run them from there. The app bundle
+/// may be read-only (App Translocation, or run straight from the .dmg) and its files carry
+/// the download quarantine flag. A copy outside the bundle can also be updated with
+/// `yt-dlp -U` without breaking the app's signature.
+#[cfg(target_os = "macos")]
+fn install_bundled_binary_macos(exe_name: &str) -> Option<PathBuf> {
+    let bin_dir = local_bin_dir()?;
+    let target = bin_dir.join(exe_name);
+    if target.is_file() {
+        return Some(target);
+    }
+    let bundled = bundled_binary_path(exe_name)?;
+    std::fs::create_dir_all(&bin_dir).ok()?;
+    let tmp = bin_dir.join(format!("{}.notload_tmp", exe_name));
+    let _ = std::fs::remove_file(&tmp);
+    std::fs::copy(&bundled, &tmp).ok()?;
+    make_runnable_on_macos(&tmp);
+    // Rename instead of overwriting in place, so macOS never sees a signed binary change under the same path.
+    std::fs::rename(&tmp, &target).ok()?;
+    Some(target)
+}
+
 pub fn resolve_binary(name: &str) -> String {
     let exe_name = if cfg!(target_os = "windows") {
         format!("{}.exe", name)
@@ -130,21 +193,17 @@ pub fn resolve_binary(name: &str) -> String {
         name.to_string()
     };
 
-    if let Ok(curr_exe) = std::env::current_exe() {
-        if let Some(exe_dir) = curr_exe.parent() {
-            let candidates = [
-                exe_dir.join("resources").join("bin").join(&exe_name),
-                exe_dir.join("bin").join(&exe_name),
-                exe_dir.join(&exe_name),
-                exe_dir.join("..").join("Resources").join("resources").join("bin").join(&exe_name),
-                exe_dir.join("..").join("Resources").join("bin").join(&exe_name),
-            ];
-            for path in candidates {
-                if path.exists() {
-                    return path.to_string_lossy().to_string();
-                }
-            }
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(path) = install_bundled_binary_macos(&exe_name) {
+            return path.to_string_lossy().to_string();
         }
+    }
+
+    if let Some(path) = bundled_binary_path(&exe_name) {
+        #[cfg(target_os = "macos")]
+        make_runnable_on_macos(&path);
+        return path.to_string_lossy().to_string();
     }
 
     if let Some(bin_dir) = local_bin_dir() {
@@ -993,6 +1052,11 @@ pub fn cancel_active_download(state: &AppState) -> Result<(), String> {
         }
         #[cfg(not(target_os = "windows"))]
         {
+            // The tool was started as the leader of its own process group: "-<pid>" kills the
+            // whole group (yt-dlp, its PyInstaller child and ffmpeg), then the pid itself to be sure.
+            let _ = hidden_std_command("kill")
+                .args(["-9", "--", &format!("-{}", pid)])
+                .output();
             let _ = hidden_std_command("kill")
                 .args(["-9", &pid.to_string()])
                 .output();

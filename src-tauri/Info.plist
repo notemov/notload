@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSDownloadsFolderUsageDescription</key>
+  <string>notload, indirdiğiniz videoları ve sesleri İndirilenler klasörüne kaydetmek için erişim ister.</string>
+  <key>NSDesktopFolderUsageDescription</key>
+  <string>notload, indirmeleri Masaüstü'ne kaydetmeyi seçtiğinizde erişim ister.</string>
+  <key>NSDocumentsFolderUsageDescription</key>
+  <string>notload, indirmeleri Belgeler klasörüne kaydetmeyi seçtiğinizde erişim ister.</string>
+  <key>NSRemovableVolumesUsageDescription</key>
+  <string>notload, indirmeleri harici bir diske kaydetmeyi seçtiğinizde erişim ister.</string>
+</dict>
+</plist>

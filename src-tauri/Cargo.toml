@@ -1,6 +1,6 @@
 [package]
 name = "notload"
-version = "1.0.0"
+version = "2.3.0"
 description = "Ultra şık video ve ses indirme uygulaması"
 authors = ["notload"]
 edition = "2021"

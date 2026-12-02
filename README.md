@@ -5,12 +5,12 @@
 
   <p>
     <a href="https://github.com/notemov/notload/releases/latest">
-      <img src="https://img.shields.io/badge/notload%20Kurulum%20(Windows%20.exe)-v2.1.0-6366F1?style=for-the-badge&logo=windows" alt="notload Kurulum Windows" />
+      <img src="https://img.shields.io/badge/notload%20Kurulum%20(Windows%20.exe)-v2.3.0-6366F1?style=for-the-badge&logo=windows" alt="notload Kurulum Windows" />
     </a>
   </p>
   <p>
     <a href="https://github.com/notemov/notload/releases/latest">
-      <img src="https://img.shields.io/badge/notload%20Kurulum%20Apple%20Bilgisayar%20(macOS%20.dmg)-MacBook-000000?style=for-the-badge&logo=apple" alt="notload Kurulum Apple MacBook" />
+      <img src="https://img.shields.io/badge/notload%20Kurulum%20Apple%20Bilgisayar%20(macOS%20.dmg)-v2.3.0-000000?style=for-the-badge&logo=apple" alt="notload Kurulum Apple MacBook" />
     </a>
   </p>
   <p>
@@ -26,17 +26,19 @@
 
 ### Windows Bilgisayarlar (Windows 10 / 11)
 
-1. [Releases](https://github.com/notemov/notload/releases/latest) sayfasından `notload_1.0.0_x64-setup.exe` dosyasını indirin ve çalıştırın (`yt-dlp` ve `ffmpeg` içine gömülüdür).
+1. [Releases](https://github.com/notemov/notload/releases/latest) sayfasından `notload_2.3.0_x64-setup.exe` dosyasını indirin ve çalıştırın (`yt-dlp` ve `ffmpeg` içine gömülüdür).
 
 ### Apple Bilgisayarlar (macOS / MacBook — M1, M2, M3, M4 & Intel)
 
 > **Not:** Bu sürüm yalnızca **Apple bilgisayarlar (MacBook, iMac, Mac mini)** içindir (iPhone/iPad telefonlar için değildir).
 
-1. [Releases](https://github.com/notemov/notload/releases/latest) sayfasından MacBook işlemcinize uygun `.dmg` dosyasını indirin:
-   - **Apple Silicon (M1 / M2 / M3 / M4):** `aarch64` `.dmg` paketi
-   - **Intel MacBook:** `x64` `.dmg` paketi
+1. [Releases](https://github.com/notemov/notload/releases/latest) sayfasından `notload_2.3.0_universal.dmg` dosyasını indirin (tek paket hem **Apple Silicon M1 / M2 / M3 / M4** hem **Intel** MacBook'larda çalışır).
 2. `.dmg` dosyasını açıp **notload** uygulamasını **Uygulamalar (Applications)** klasörüne sürükleyin (`yt-dlp` ve `ffmpeg` içine gömülüdür).
-3. İlk açılışta macOS "tanımlanamayan geliştirici" uyarısı verirse **Sistem Ayarları → Gizlilik ve Güvenlik → Yine de Aç** seçeneğini kullanın.
+3. İlk açılışta macOS **"Apple, notload'un kötü amaçlı yazılım içermediğini doğrulayamadı"** derse:
+   - Uyarıda **Bitti**'ye basın.
+   - **Sistem Ayarları → Gizlilik ve Güvenlik** bölümüne gidin, en altta **"notload engellendi"** satırındaki **Yine de Aç** düğmesine basıp onaylayın. Bu yalnızca bir kez yapılır.
+   - Alternatif: **Terminal**'i açıp `xattr -cr /Applications/notload.app` komutunu çalıştırın ve uygulamayı yeniden açın.
+4. İlk indirmede macOS **İndirilenler** klasörüne erişim izni sorarsa **İzin Ver**'e basın.
 
 ### Android Telefonlar (Mobil)
 
