@@ -34,10 +34,7 @@
 
 1. [Releases](https://github.com/notemov/notload/releases/latest) sayfasından `notload_2.3.0_universal.dmg` dosyasını indirin (tek paket hem **Apple Silicon M1 / M2 / M3 / M4** hem **Intel** MacBook'larda çalışır).
 2. `.dmg` dosyasını açıp **notload** uygulamasını **Uygulamalar (Applications)** klasörüne sürükleyin (`yt-dlp` ve `ffmpeg` içine gömülüdür).
-3. İlk açılışta macOS **"Apple, notload'un kötü amaçlı yazılım içermediğini doğrulayamadı"** derse:
-   - Uyarıda **Bitti**'ye basın.
-   - **Sistem Ayarları → Gizlilik ve Güvenlik** bölümüne gidin, en altta **"notload engellendi"** satırındaki **Yine de Aç** düğmesine basıp onaylayın. Bu yalnızca bir kez yapılır.
-   - Alternatif: **Terminal**'i açıp `xattr -cr /Applications/notload.app` komutunu çalıştırın ve uygulamayı yeniden açın.
+3. v2.3.0 paketinde Apple noter onayı eksik. macOS bu paketi engelleyebilir. Bu durumda aşağıdaki kaynaktan derleme adımlarını kullanın veya onaylı sürümü bekleyin.
 4. İlk indirmede macOS **İndirilenler** klasörüne erişim izni sorarsa **İzin Ver**'e basın.
 
 ### Android Telefonlar (Mobil)
@@ -70,6 +67,12 @@ cp "$(which ffmpeg)" src-tauri/resources/bin/ffmpeg
 npm install
 npm run tauri build -- --bundles dmg
 ```
+
+### Mac dağıtımı (bakımcılar)
+
+GitHub Actions için `APPLE_CERTIFICATE` (özel anahtarı içeren Developer ID Application .p12 dosyasının Base64 biçimi), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY` (Developer ID Application sertifikasının tam adı), `APPLE_TEAM_ID`, `APPLE_ID` ve `APPLE_PASSWORD` (uygulamaya özel parola) değerlerini yalnızca Actions Secrets bölümüne ekleyin.
+
+Elle başlatılan derleme varsayılan olarak yerel test paketi üretir. `signed_mac` seçilirse imza ve noter onayı da denenir. Etiketli sürümlerde yalnızca Apple denetimini ve açılış testini geçen DMG yayımlanır.
 
 ### Windows Üzerinde Derleme
 

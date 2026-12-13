@@ -1,4 +1,6 @@
 mod commands;
+#[cfg(target_os = "macos")]
+mod mac_tools;
 mod state;
 mod ytdlp;
 

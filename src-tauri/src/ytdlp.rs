@@ -143,49 +143,6 @@ fn bundled_binary_path(exe_name: &str) -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.is_file())
 }
 
-/// macOS: make a helper binary executable and remove the Gatekeeper quarantine flag.
-/// A quarantined, non-notarized helper (yt-dlp / ffmpeg) is blocked when the app starts it.
-#[cfg(target_os = "macos")]
-fn make_runnable_on_macos(path: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    if let Ok(meta) = std::fs::metadata(path) {
-        let mut perms = meta.permissions();
-        if perms.mode() & 0o111 != 0o111 {
-            perms.set_mode(0o755);
-            let _ = std::fs::set_permissions(path, perms);
-        }
-    }
-    let _ = std::process::Command::new("/usr/bin/xattr")
-        .args(["-d", "com.apple.quarantine"])
-        .arg(path)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-}
-
-/// macOS: copy the helper binaries bundled inside notload.app to
-/// ~/Library/Application Support/notload/bin and run them from there. The app bundle
-/// may be read-only (App Translocation, or run straight from the .dmg) and its files carry
-/// the download quarantine flag. A copy outside the bundle can also be updated with
-/// `yt-dlp -U` without breaking the app's signature.
-#[cfg(target_os = "macos")]
-fn install_bundled_binary_macos(exe_name: &str) -> Option<PathBuf> {
-    let bin_dir = local_bin_dir()?;
-    let target = bin_dir.join(exe_name);
-    if target.is_file() {
-        return Some(target);
-    }
-    let bundled = bundled_binary_path(exe_name)?;
-    std::fs::create_dir_all(&bin_dir).ok()?;
-    let tmp = bin_dir.join(format!("{}.notload_tmp", exe_name));
-    let _ = std::fs::remove_file(&tmp);
-    std::fs::copy(&bundled, &tmp).ok()?;
-    make_runnable_on_macos(&tmp);
-    // Rename instead of overwriting in place, so macOS never sees a signed binary change under the same path.
-    std::fs::rename(&tmp, &target).ok()?;
-    Some(target)
-}
-
 pub fn resolve_binary(name: &str) -> String {
     let exe_name = if cfg!(target_os = "windows") {
         format!("{}.exe", name)
@@ -193,16 +150,12 @@ pub fn resolve_binary(name: &str) -> String {
         name.to_string()
     };
 
-    #[cfg(target_os = "macos")]
-    {
-        if let Some(path) = install_bundled_binary_macos(&exe_name) {
-            return path.to_string_lossy().to_string();
-        }
-    }
-
     if let Some(path) = bundled_binary_path(&exe_name) {
         #[cfg(target_os = "macos")]
-        make_runnable_on_macos(&path);
+        let path = match local_bin_dir() {
+            Some(dir) => crate::mac_tools::select_helper(&path, &dir.join(&exe_name)),
+            None => path,
+        };
         return path.to_string_lossy().to_string();
     }
 
@@ -1087,6 +1040,23 @@ pub fn cancel_active_download(state: &AppState) -> Result<(), String> {
 
 pub async fn update_ytdlp_engine() -> Result<String, String> {
     let ytdlp = ensure_ytdlp_available().await;
+    // Update a private copy, never the signed or read-only app bundle.
+    #[cfg(target_os = "macos")]
+    let ytdlp = {
+        let dir = local_bin_dir().ok_or("Uygulama veri klasörü bulunamadı.")?;
+        let target = dir.join("yt-dlp");
+        if Path::new(&ytdlp) != target {
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            let tmp = tempfile::NamedTempFile::new_in(&dir).map_err(|e| e.to_string())?;
+            let tmp = tmp.into_temp_path();
+            std::fs::copy(&ytdlp, &tmp).map_err(|e| e.to_string())?;
+            if !crate::mac_tools::version_works(&tmp) {
+                return Err("Güncelleme kopyası çalıştırılamadı.".into());
+            }
+            tmp.persist(&target).map_err(|e| e.to_string())?;
+        }
+        target.to_string_lossy().into_owned()
+    };
     let output = hidden_tokio_command(&ytdlp)
         .arg("-U")
         .stdout(Stdio::piped())
