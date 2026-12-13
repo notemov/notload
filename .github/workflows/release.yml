@@ -20,15 +20,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # One universal .dmg that runs on both Apple Silicon (M1-M4) and Intel Macs.
-          # Intel runner: GitHub's arm64 macOS runners were not being assigned (capacity);
-          # the universal build cross-compiles the Apple Silicon half here just fine.
-          - platform: macos-15-intel
+          - platform: macos-15
             rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
             args: --target universal-apple-darwin --bundles app
-          - platform: windows-latest
-            rust_targets: x86_64-pc-windows-msvc
-            args: --bundles nsis
 
     runs-on: ${{ matrix.platform }}
     steps:
@@ -170,3 +164,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$GITHUB_REF_NAME" ./*.dmg --repo "$GITHUB_REPOSITORY"
+
+  intel-preview-test:
+    if: github.event_name == 'workflow_dispatch' && !inputs.signed_mac
+    needs: build
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: notload-macOS
+          path: image
+      - run: bash .github/scripts/mac-verify.sh "$(find image -name '*.dmg' -print -quit)" preview
