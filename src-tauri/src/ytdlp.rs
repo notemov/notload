@@ -632,16 +632,37 @@ fn format_filename_time(sec: f64) -> String {
     }
 }
 
-fn cleanup_part_files(dir: &str) {
-    if let Ok(entries) = std::fs::read_dir(dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                if name.ends_with(".part") || name.ends_with(".ytdl") || name.contains(".part-Frag")
-                {
-                    let _ = std::fs::remove_file(&path);
-                }
-            }
+// Keep the guard alive until yt-dlp has exited and moved the finished file.
+fn download_workspace(output: &Path) -> std::io::Result<tempfile::TempDir> {
+    std::fs::create_dir_all(output)?;
+    tempfile::Builder::new().prefix(".notload-").tempdir_in(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::download_workspace;
+
+    #[test]
+    fn cancellation_only_removes_its_own_workspace() {
+        let output = tempfile::tempdir().unwrap();
+        let other = download_workspace(output.path()).unwrap();
+        let current = download_workspace(output.path()).unwrap();
+        let part = current.path().join("current.part");
+        std::fs::write(&part, b"partial").unwrap();
+        let protected = [
+            output.path().join("other.part"),
+            output.path().join("other.ytdl"),
+            output.path().join("other.part-Frag1"),
+            output.path().join("finished.mp4"),
+            other.path().join("concurrent.part"),
+        ];
+        for file in &protected {
+            std::fs::write(file, b"keep").unwrap();
+        }
+        drop(current);
+        assert!(!part.exists());
+        for file in &protected {
+            assert_eq!(std::fs::read(file).unwrap(), b"keep");
         }
     }
 }
@@ -766,10 +787,8 @@ pub async fn run_download(
         let mut cancelled = state.cancelled.lock().map_err(|e| e.to_string())?;
         *cancelled = false;
     }
-    {
-        let mut out_dir = state.active_output_dir.lock().map_err(|e| e.to_string())?;
-        *out_dir = Some(opts.output_dir.clone());
-    }
+    let workspace = download_workspace(Path::new(&opts.output_dir))
+        .map_err(|e| format!("Geçici indirme klasörü oluşturulamadı: {e}"))?;
 
     let ytdlp = ensure_ytdlp_available().await;
     let ffmpeg = ensure_ffmpeg_available().await;
@@ -788,6 +807,8 @@ pub async fn run_download(
         "after_move:NOTLOAD_FINAL_FILE:%(filepath)s".into(),
         "-P".into(),
         opts.output_dir.clone(),
+        "-P".into(),
+        format!("temp:{}", workspace.path().display()),
     ];
 
     if Path::new(&ffmpeg).is_absolute() {
@@ -988,7 +1009,6 @@ pub async fn run_download(
 
     let was_cancelled = state.cancelled.lock().map(|g| *g).unwrap_or(false);
     if was_cancelled {
-        cleanup_part_files(&opts.output_dir);
         return Err("İndirme kullanıcı tarafından iptal edildi.".to_string());
     }
 
@@ -1061,9 +1081,6 @@ pub fn cancel_active_download(state: &AppState) -> Result<(), String> {
                 .args(["-9", &pid.to_string()])
                 .output();
         }
-    }
-    if let Ok(Some(dir)) = state.active_output_dir.lock().map(|g| g.clone()) {
-        cleanup_part_files(&dir);
     }
     Ok(())
 }
